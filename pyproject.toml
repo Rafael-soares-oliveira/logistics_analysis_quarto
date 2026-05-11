@@ -1,0 +1,86 @@
+[build-system]
+requires = [
+    "hatchling",
+]
+build-backend = "hatchling.build"
+
+[project]
+name = "logistics-analysis"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "babel>=2.18.0",
+    "catboost>=1.2.10",
+    "great-tables>=0.21.0",
+    "itables>=2.7.3",
+    "joblib>=1.5.3",
+    "jupyter>=1.1.1",
+    "lightgbm>=4.6.0",
+    "matplotlib>=3.10.9",
+    "numpy>=2.4.4",
+    "optuna>=4.8.0",
+    "optuna-integration[xgboost]>=4.8.0",
+    "pandas>=3.0.2",
+    "plotly>=6.7.0",
+    "polars>=1.40.1",
+    "pyarrow>=24.0.0",
+    "ruff>=0.15.12",
+    "scikit-learn>=1.8.0",
+    "scipy>=1.17.1",
+    "seaborn>=0.13.2",
+    "shap>=0.51.0",
+    "statsmodels>=0.14.6",
+    "ty>=0.0.32",
+    "xgboost>=3.2.0",
+]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src"]
+
+[tool.hatch.build.targets.wheel.sources]
+"src" = ""
+
+[tool.ruff.format]
+docstring-code-format = true
+quote-style = "double" # Aspas duplas
+indent-style = "space" # Indentação por espaços
+skip-magic-trailing-comma = false # Mantém vírgular finais automáticas
+line-ending = "auto"
+
+[tool.ruff.lint.flake8-annotations]
+allow-star-arg-any = true # Ignora type hint para *args e **kwargs
+suppress-none-returning = true # Não obriga que a saída seja 'return' None
+
+[tool.ruff.lint]
+select = [
+    "NPY", # Numpy-specific rules: Evita funções obsoletas e garante o uso correto de tipos Numpy
+    "PD", # pandas-vet: Melhores práticas para Pandas
+    "F", # Pyflakes: Detecata variáveis não utilizadas e erros de lógica básica
+    "W", # pycodestyle warnings
+    "E", # pycodestyle errors
+    "I", # isort: Organiza imports
+    "UP", # pyupgrade: Mantém a sintaxe do Python moderna
+    "PL", # Pylint: Identifica funções com argumentos demais
+    "T201", # flake8-print: Proíbe uso de print() ao invés de logging
+    "S", # flake8-bandit: Verifica falhas de segurança
+    "B", # flake8-bugbear (bugs comuns)
+    "ANN", # flake8-annotations: Garante a tipagem dos agumentos das funções
+    "TCH", # flake8-type-checking: Organiza imports que servem apenas para tipos
+    "PYI", # flake8-pyi: Regras específicas para arquivos de interface de tipos .pyi
+    "N" # Verifica se os nomes das variáveis, funções e classes seguem PEP 8
+]
+ignore = [
+"E501",
+"ANN002", # Permite não fornece type hint para *args
+"ANN003", # Permite não fornecer type hint para **kwargs
+"ANN401", # Permite utilizar typing.Any
+"PLR2004", # Permite magic value
+]
+
+[tool.ruff.lint.pep8-naming]
+ignore-names = ["X", "y", "df", "X_*",] # Ignora regra de naming para variáveis comuns em ML

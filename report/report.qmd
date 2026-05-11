@@ -1,0 +1,1061 @@
+---
+title: "📊 Atrasos na Cadeia de Suprimentos"
+subtitle: "Diagnóstico, Causas e Recomendações"
+author: "Rafael"
+date: last-modified
+date-format: "DD [de] MMMM [de] YYYY"
+lang: pt-BR
+
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    toc-title: "Conteúdo"
+    toc-location: left
+    number-sections: true
+    code-fold: true
+    code-tools: true
+    fig-width: 9
+    fig-height: 5
+    fig-dpi: 150
+    embed-resources: true
+    page-layout: full
+    grid:
+      sidebar-width: 240px
+      body-width: 900px
+    smooth-scroll: true
+    highlight-style: github
+
+execute:
+  echo: false
+  warning: false
+  message: false
+  cache: false
+---
+
+```{python}
+#| label: setup
+#| cache: false
+
+import sys
+
+sys.path.insert(0, "..")
+
+from pathlib import Path
+import polars as pl
+import numpy as np
+from src import (
+    # data_loader
+    load_dataset,
+    # eda
+    executive_metrics,
+    late_by_shipping_mode,
+    late_by_market,
+    late_by_department,
+    late_by_category,
+    monthly_late_rate,
+    delay_distribution_by_mode,
+    heatmap_market_mode,
+    summary_table_shipping,
+    # hypothesis
+    mannwhitney_test,
+    mannwhitney_analysis,
+    kruskal_test,
+    test_dunn,
+    plot_heatmap_dunn,
+    chi_squared,
+    effect_size,
+    spearman_df,
+    # modeling
+    load_model_result,
+    generate_shap_plots,
+)
+from project_types import ModelResult
+
+import plotly.express as px
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+from IPython.display import display, Image, HTML
+import matplotlib.pyplot as plt
+from babel.dates import format_date
+from babel.numbers import format_decimal
+import warnings
+from itables import show as itable
+from functools import partial
+
+warnings.filterwarnings("ignore")
+
+# Formatar números para pt_BR
+fmt = partial(format_decimal, locale="pt_BR")
+
+df, n_rows, n_cols = load_dataset()
+
+# Métricas executivas
+metrics = executive_metrics(df)
+min_date = format_date(metrics["date_min"], format="MMMM/yyyy", locale="pt_BR")
+max_date = format_date(metrics["date_max"], format="MMMM/yyyy", locale="pt_BR")
+
+# Dados por dimensão
+df_mode = late_by_shipping_mode(df)
+df_market = late_by_market(df)
+df_dept = late_by_department(df)
+df_cat = late_by_category(df)
+df_monthly = monthly_late_rate(df)
+df_delay = delay_distribution_by_mode(df)
+df_heat = heatmap_market_mode(df)
+df_summary = summary_table_shipping(df)
+
+# Teste de Hipótese
+
+# Kruskal-Wallis
+kw_mode = kruskal_test(df, "shipping_delay_days", "shipping_mode")
+kw_market = kruskal_test(df, "shipping_delay_days", "market")
+kw_dept = kruskal_test(df, "shipping_delay_days", "department_name")
+
+# Teste Dunn
+dunn_mode = test_dunn(df, "shipping_delay_days", "shipping_mode")
+dunn_market = test_dunn(df, "shipping_delay_days", "market")
+
+# Chi-Squared
+chi_mode = chi_squared(df, "shipping_mode", "delivery_status")
+chi_market = chi_squared(df, "market", "delivery_status")
+chi_dept = chi_squared(df, "department_name", "delivery_status")
+
+# Effect Size
+eff_mode = effect_size(df, "shipping_delay_days", "shipping_mode")
+eff_market = effect_size(df, "shipping_delay_days", "market")
+
+# Modelagem
+result: ModelResult = load_model_result("../model/2026_05_08_dataco")
+shap_plots = generate_shap_plots(result)
+shap_bar: plt.Figure = shap_plots["bar"]
+shap_beeswarm: plt.Figure = shap_plots["beeswarm"]
+shap_waterfall_low: plt.Figure = shap_plots["waterfall_low"]
+shap_waterfall_uncertainty: plt.Figure = shap_plots["waterfall_uncertainty"]
+shap_waterfall_high: plt.Figure = shap_plots["waterfall_high"]
+shap_heatmap: plt.Figure = shap_plots["heatmap"]
+```
+
+# Resumo Executivo
+
+```{python}
+#| label: exec-summary-metrics
+
+late_pct = metrics["late_pct"]
+avg_delay = metrics["avg_delay_days"]
+revenue_risk = metrics["revenue_at_risk"]
+revenue_risk_pct = metrics["revenue_at_risk_pct"]
+total_orders = metrics["total_orders"]
+worst_mode = metrics["worst_shipping_mode"]
+worst_mode_pct = metrics["worst_shipping_mode_pct"]
+worst_market = metrics["worst_market"]
+worst_market_pct = metrics["worst_market_pct"]
+```
+
+Esta análise examina **`{python} total_orders` pedidos** processados entre **`{python} min_date`** e **`{python} max_date`**.
+
+Os resultados revelam um cenário preocupante: **`{python} fmt(late_pct, format="#,##0.0")`%** dos pedidos chegaram ao cliente com atraso, gerando riscos financeiros e de satisfação que demandam ação imediata.
+
+```{python}
+#| echo: false
+#| results: asis
+
+cards_html = f"""
+<div class="metrics-row">
+  <div class="metric-card">
+    <div class="metric-value">{fmt(late_pct, format="#,##0.0")}%</div>
+    <div class="metric-label">Taxa de Atraso Global</div>
+    <div style="font-size:.9rem;color:#566573;margin-top:.4rem;">
+      Pior modal: <strong>{worst_mode}</strong>
+      ({fmt(worst_mode_pct, format="#,##0")}%)
+    </div>
+  </div>
+
+  <div class="metric-card">
+    <div class="metric-value">${fmt(revenue_risk / 1e6, format="#,##0.0")} Milhões</div>
+    <div class="metric-label">Receita em Risco</div>
+    <div style="font-size:.9rem;color:#566573;margin-top:.4rem;">
+      {fmt(revenue_risk_pct, format="#,##0.0")}% do faturamento total
+    </div>
+  </div>
+
+  <div class="metric-card">
+    <div class="metric-value">{fmt(avg_delay, format="#,##0.0")} dias</div>
+    <div class="metric-label">Atraso Médio</div>
+    <div style="font-size:.9rem;color:#566573;margin-top:.4rem;">
+      Região mais impactada: <strong>{worst_market}</strong>
+      ({fmt(worst_market_pct, format="#,##0")}%)
+    </div>
+  </div>
+  <div class="metric-card">
+    <div class="metric-value">{fmt(result.auc_cv, format="#,##0.00")}</div>
+    <div class="metric-label">AUC do Modelo Preditivo</div>
+  </div>
+</div>
+"""
+display(HTML(cards_html))
+```
+
+## O que descobrimos
+
+A análise estatística e o modelo preditivo convergem em um diagnóstico claro: os atrasos **não são aleatórios** e têm uma causa dominante.
+
+1. **Modal de envio** é o único fator com impacto estatisticamente *grande* (η²=`{python} kw_mode["interpretation"]`, H=`{python} round(kw_mode["H"])`). Cada modal tem um perfil de atraso completamente diferente, não pela frequência do atraso, mas pela *estrutura do prazo prometido* versus a capacidade real de entrega.
+2. **Região geográfica** e **departamentos** são estatísticamente significativos, mas com magnitude *desprezíveis* na prática, as diferenças entre regiões são mínimas (~1 p.p.) e sem significância operacional.
+4. **Prazo prometido** (`days_shipping_scheduled` emerge como o principal preditor no modelo de machine learning, confirmando que grande parte dos atrasos está *"programada"* antes do pedido sair do armazém.
+
+::: {.callout-caution}
+**Atenção ao First Class:** apesar de ter a maior taxa de atraso (`{python} fmt(worst_mode_pct, format="#,##0")`%), este modal *não é o mais problemático operacionalmente*. Sua distribuição de dias atraso mostra que **100% dos pedidos atrasam exatamente 1 dia**, um atraso sistemático e previsível causado por um única regra de prazo prometido incorreta. Ajustar 1 dia no prazo anunciado eliminaria virtualmente todos os atrasos desse modal.
+:::
+
+## Recomendações Prioritárias
+
+::: {.callout-important}
+**Ação imediata (0-30 dias):** corrigir o prazo prometido do *First Class* (+1 dia) e revisar os prazos do *Second Class*, onde os atrasos são reais e chegam a 4 dias.
+:::
+
+::: {.callout-warning}
+**Médio prazo (30-90 dias):** investigar a causa raiz dos atrasos no *Second Class* e implantar monitoramento contínuo por modal para detectar desvios antes que impactem os clientes.
+:::
+
+::: {.callout-warning}
+**Longo prazo (90+ dias):** implantar um modelo de alerta precoce, o modelo preditivo deste relatório consegue identificar pedidos com alta probabilidade de atraso *antes* do embarque, permitindo intervenção proativa.
+:::
+
+---
+
+# Panorama dos Dados
+
+Esta seção apresenta uma visão geral do conjunto de informações analisado, contextualizando o escopo da investigação.
+
+## Base de análise
+
+O dataset DataCo Smart Supply Chain reúne registros de pedidos de uma empresa de varejo global, abrangendo operações em múltiplos mercados, categorias de produtos e modais de entrega. Para esta análise, foram utilizados **`{python} fmt(total_orders, format="#,##0")` pedidos únicos**, cobrindo o período de `{python} min_date` a `{python} max_date`.
+
+Antes da análise, informações pessoais dos clientes foram removidos (nomes, e-mails, endereços), e registros duplicados ou incompletos foram excluídos, garantindo a qualidade e a privacidade dos dados.
+
+## Modais de Envio e Regiões
+```{python}
+#| label: fig-overview-mode
+#| fig-cap: "Distribuição de pedidos por modal de envio e por região geográfica."
+
+fig = make_subplots(
+    rows=1, cols=2, subplot_titles=["Pedidos por Modal de Envio", "Pedidos por Região"]
+)
+
+mode_counts = df_mode.sort("total", descending=True)
+fig.add_trace(
+    go.Bar(
+        x=mode_counts["shipping_mode"].to_list(),
+        y=mode_counts["total"].to_list(),
+        marker_color="#2e86c1",
+        showlegend=False,
+    ),
+    row=1,
+    col=1,
+)
+
+market_counts = df_market.sort("total", descending=True)
+fig.add_trace(
+  go.Bar(
+    x=market_counts["market_pt"].to_list(),
+    y=market_counts["total"].to_list(),
+    marker_color="#1b4f72",
+    showlegend=False
+  ),
+  row=1, col=2
+)
+
+fig.update_layout(
+  height=380,
+  plot_bgcolor="white",
+  paper_bgcolor="white",
+  margin=dict(t=50, b=40, l=40, r=20),
+  font=dict(family="IBM Plex Sans", size=12)
+)
+
+fig.update_yaxes(gridcolor="#f0f3f3")
+fig.show()
+```
+
+## Diagnóstico: Onde os Atrasos Acontecem {#sec-diagnostico}
+
+Nesta seção, mapeamos em quais modais, regiões e departamentos os atrasos se concentram. Um pedido é considerado **atrasado** quando o tempo real de entrega supera o prazo prometido no momento da compra.
+
+## Por Modal de Envio
+```{python}
+#| label: fig-late-mode
+#| fig-cap: "Taxa de atraso (%) por modal de envio. A linha tracejada indica a média global."
+
+fig = px.bar(
+    df_mode.sort("late_pct", descending=True),
+    x="shipping_mode",
+    y="late_pct",
+    text="late_pct",
+    color="late_pct",
+    color_continuous_scale=["#aed6f1", "#1b4f72"],
+    labels={"shipping_mode": "Modal de Envio", "late_pct": "Taxa de Atraso (%)"},
+)
+
+fig.add_hline(
+    y=late_pct,
+    line_dash="dot",
+    line_color="#e67e22",
+    annotation_text=f"Média global: {late_pct:.1f}%".replace(".", ","),
+    annotation_position="top right",
+)
+
+fig.update_traces(texttemplate="%{text:.1f}%", textposition="outside")
+fig.update_layout(
+    height=380,
+    coloraxis_showscale=False,
+    plot_bgcolor="white",
+    font=dict(family="IBM Plex Sans", size=12),
+    margin=dict(t=30, b=40, l=40, r=20),
+)
+fig.update_yaxes(gridcolor="#f0f3f4")
+fig.show()
+```
+
+```{python}
+#| label: tbl-summary-mode
+#| tbl-cap: "Resumo por modal de envio"
+
+itable(
+    df_summary,
+    caption="Tabela 1 - Resumo por modal de envio",
+    classes="display compact",
+    paging=False,
+    searching=False,
+)
+```
+
+## Distribuição dos Dias de Atraso por Modal
+
+O violin plot abaixo revela a estrutura real dos atraso, não apenas a frequência, mas a gravidade e a dispersão dentro de cada modal.
+
+```{python}
+#| label: fig-dist-mode
+#| fig-cap: "Distribuição dos dias de atraso por modal. Cada ponto representa um pedido; a linha central é a mediana."
+
+fig = px.violin(
+    df_delay,
+    x="shipping_mode",
+    y="shipping_delay_days",
+    box=True,
+    color="shipping_mode",
+    color_discrete_sequence=["#1b4f72", "#2e86c1", "#5dade2", "#aed6f1"],
+    labels={
+        "shipping_mode": "Modal de Envio",
+        "shipping_delay_days": "Dias de Atraso (real − prometido)",
+    },
+    category_orders={
+        "shipping_mode": ["Standard Class", "First Class", "Second Class", "Same Day"]
+    },
+)
+fig.add_hline(y=0, line_dash="dot", line_color="#e67e22", annotation_text="Sem atraso")
+fig.update_layout(
+    height=420,
+    showlegend=False,
+    plot_bgcolor="white",
+    paper_bgcolor="white",
+    font=dict(family="IBM Plex Sans", size=12),
+    margin=dict(t=30, b=40, l=50, r=20),
+)
+fig.update_yaxes(gridcolor="#f0f3f4")
+fig.show()
+```
+
+```{python}
+#| echo: false
+#| results: asis
+
+insight_html = """
+<table class="table" style="font-size:.9rem">
+  <thead>
+    <tr>
+      <th>Modal</th>
+      <th>Atraso mediano</th>
+      <th>Dispersão</th>
+      <th>Diagnóstico</th>
+      <th>Ação sugerida</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>First Class</strong></td>
+      <td>+1 dia</td>
+      <td>Zero (todos = 1)</td>
+      <td>⚠️ Prazo prometido 1 dia curto demais</td>
+      <td>Aumentar prazo anunciado em 1 dia</td>
+    </tr>
+    <tr>
+      <td><strong>Second Class</strong></td>
+      <td>+2 dias</td>
+      <td>0–4 dias</td>
+      <td>🔴 Atraso operacional real e consistente</td>
+      <td>Investigar capacidade da rota; renegociar SLA</td>
+    </tr>
+    <tr>
+      <td><strong>Same Day</strong></td>
+      <td>0 dias</td>
+      <td>0–1 dia</td>
+      <td>✅ Cumpre prazos na maioria dos casos</td>
+      <td>Manter; usar como referência de benchmark</td>
+    </tr>
+    <tr>
+      <td><strong>Standard Class</strong></td>
+      <td>0 dias</td>
+      <td>−2 a +2 dias</td>
+      <td>🟡 Distribuição equilibrada; maior volume absoluto</td>
+      <td>Monitorar; priorizar redução de casos +2 dias</td>
+    </tr>
+  </tbody>
+</table>
+"""
+display(HTML(insight_html))
+```
+
+## Por Região Geográfica
+
+```{python}
+#| label: fig-late-market
+#| fig-cap: "Taxa de atraso por região geográfica e mapa de calor cruzando região vs. modal."
+
+mkt = df_market.sort("late_pct", descending=True)
+heat_pd = df_heat.to_pandas().set_index("market_pt")
+modes_ordered = ["Standard Class", "First Class", "Second Class", "Same Day"]
+heat_pd = heat_pd.reindex(columns=[c for c in modes_ordered if c in heat_pd.columns])
+
+fig = make_subplots(
+    rows=1,
+    cols=2,
+    subplot_titles=["Taxa de Atraso por Região (%)", "Heatmap: Região vs. Modal (%)"],
+    column_widths=[0.4, 0.6],
+)
+
+fig.add_trace(
+    go.Bar(
+        x=mkt["late_pct"],
+        y=mkt["market_pt"],
+        orientation="h",
+        marker_color="#1b4f72",
+        text=[f"{v:.1f}%".replace(".", ",") for v in mkt["late_pct"]],
+        textposition="inside",
+        showlegend=False,
+    ),
+    row=1,
+    col=1,
+)
+
+fig.add_trace(
+    go.Heatmap(
+        z=heat_pd.values,
+        x=heat_pd.columns,
+        y=heat_pd.index,
+        colorscale=[[0, "#aed6f1"], [1, "#1b4f72"]],
+        text=[
+            [f"{v:.1f}%".replace(".", ",") if v == v else "" for v in row]
+            for row in heat_pd.values
+        ],
+        texttemplate="%{text}",
+        showscale=False,
+    ),
+    row=1,
+    col=2,
+)
+
+fig.update_layout(
+    height=380,
+    plot_bgcolor="white",
+    paper_bgcolor="white",
+    font=dict(family="IBM Plex Sans", size=12),
+    margin=dict(t=50, b=40, l=100, r=20),
+)
+
+fig.update_xaxes(gridcolor="#f0f3f4")
+fig.show()
+```
+
+::: {.callout-note}
+**O heatmap confirma:** dentro de cada modal, a taxa de atraso é **praticamente idêntica em todas as regiões**. O atraso é uma característica do **modelo**, não da **geografia**. Isso simplifica o diagnóstico: não há rotas "problemáticas", há modais com SLA mal calibrado."
+:::
+
+## Por Departamento
+```{python}
+#| label: fig-late-dept
+#| fig-cap: "Taxa de atraso por departamento. Departamentos acima da média global estão destacados."
+
+df_dept_min = round(df_dept["late_pct"].min(), 1)
+df_dept_max = round(df_dept["late_pct"].max(), 1)
+dept = df_dept.sort("late_pct", descending=True).to_pandas()
+dept["cor"] = dept["late_pct"].apply(lambda v: "#c0392b" if v > late_pct else "#2e86c1")
+
+fig = go.Figure(
+    go.Bar(
+        x=dept["department_name"],
+        y=dept["late_pct"],
+        marker_color=dept["cor"],
+        text=[f"{v:.1f}%".replace(".", ",") for v in dept["late_pct"]],
+        textposition="outside",
+    )
+)
+fig.add_hline(
+    y=late_pct,
+    line_dash="dot",
+    line_color="#e67e22",
+    annotation_text=f"Média: {late_pct:.1f}%".replace(".", ","),
+    annotation_position="top right",
+)
+fig.update_layout(
+    height=400,
+    xaxis_title="Departamento",
+    yaxis_title="Taxa de Atraso (%)",
+    plot_bgcolor="white",
+    paper_bgcolor="white",
+    font=dict(family="IBM Plex Sans", size=12),
+    margin=dict(t=30, b=80, l=40, r=20),
+    showlegend=False,
+)
+fig.update_yaxes(gridcolor="#f0f3f4")
+fig.update_xaxes(tickangle=-30)
+fig.show()
+```
+
+::: {.callout-note}
+As taxas de atraso por departamento variam entre **`{python} df_dept_min`% e `{python} df_dept_max`%**, uma amplitude de apenas **`{python} df_dept_max - df_dept_min` pontos percentuais** em torno da média global. Esse padrão é consistente com a hipótese de que o atraso é determinado pelo modal de envio (que é independente do departamento), e não por processos internos específicos de cada área.
+:::
+
+---
+
+# Por que Atrasamos? Análise das Causas {#sec-causas}
+
+Para ir além da descrição e entender **o que realmente explica** os atrasos, aplicamos testes estatísticos que comparam grupos e medem a força da relação entre cada fator e os atrasos observados.
+
+::: {.callout-note}
+**Como interpretar os resultados:** cada fator foi testado para verificar se os grupos que o compõem (ex: os diferentes modais de envio) apresentam comportamentos distintos em relação aos atrasos. A **magnitude do impacto** indica o quanto aquele fator influencia o resultado, *Grande*, *Médio* ou *Pequeno*. Um resultado é considerado estatisticamente significativo quando a probabilidade de ser mera coincidência é inferior a **5% (p < 0,05)**.
+:::
+
+## Resultado Geral dos testes
+
+```{python}
+#| label: tbl-hypothesis-summary
+#| results: asis
+
+summary_rows = [
+    (
+        "Modal de Envio",
+        f"H={kw_mode['H']:.1f}".replace(".", ","),
+        f"{kw_mode['p_value']:.2e}".replace(".", ","),
+        "✅ Sim",
+        kw_mode["interpretation"],
+        chi_mode["interpretation"],
+    ),
+    (
+        "Região Geográfica",
+        f"H={kw_market['H']:.1f}".replace(".", ","),
+        f"{kw_market['p_value']:.2e}".replace(".", ","),
+        "✅ Sim",
+        kw_market["interpretation"],
+        chi_market["interpretation"],
+    ),
+    (
+        "Departamento",
+        f"H={kw_dept['H']:.1f}".replace(".", ","),
+        f"{kw_dept['p_value']:.2e}".replace(".", ","),
+        "✅ Sim",
+        kw_dept["interpretation"],
+        chi_dept["interpretation"],
+    ),
+]
+
+rows_html = "".join(
+    f"<tr><td>{r[0]}</td><td>{r[1]}</td><td>{r[2]}</td><td>{r[3]}</td><td>{r[4]}</td><td>{r[5]}</td></tr>"
+    for r in summary_rows
+)
+
+table_html = f"""
+<table class="table">
+  <thead>
+    <tr>
+      <th>Fator</th>
+      <th>Estatística (H)</th>
+      <th>p-valor</th>
+      <th>Significativo?</th>
+      <th>Magnitude (dias de atraso)</th>
+      <th>Associação com status</th>
+    </tr>
+  </thead>
+  <tbody>{rows_html}</tbody>
+</table>
+<p style="font-size:.82rem;color:#7f8c8d;margin-top:.5rem;">
+    Kruskal-Wallis para dias de atraso; Qui-quadrado para status de entrega.
+    Magnitude pelo η² (eta²) e V de Cramér, respectivamente.<br>
+    * Significativo estatisticamente, mas com magnitude <strong>desprezível</strong> - diferença real entre grupos é mínima (~1 p.p.).
+</p>
+"""
+display(HTML(table_html))
+```
+
+O **modal de envio** é o único fator com impacto operacionalmente relevante. Região e departamento, apesar de atingirem significância estatística graças ao grande volume de dados (n > `{python} n_rows`), têm efeito prático desprezível.
+
+## Modal de Envio - Comparações Par a Par
+
+```{python}
+#| label: fig-dunn-mode
+#| fig-cap: "Comparações par a par (Dunn + Benjamini-Hochberg (FDR))"
+heatmap_dunn_modal = plot_heatmap_dunn(
+    dunn_mode,
+    xaxis_title="Modo de Envio B",
+    yaxis_title="Modo de Envio A"
+)
+
+heatmap_dunn_modal.show()
+```
+
+::: {.callout-important}
+Ao realizar o Teste de Dunn com correção de Benjamini-Hochberg, evidenciou-se que cada modal de envio possui um comportamento de atraso estatisticamente único, com a disparidade mais crítica concentrada entre **Second** e a **Standard Class**. O cruzamento desses dados com a distribuição real revela que, enquanto a Standard Class opera com prazos bem calibrados, a Second Class é o verdadeiro gargalo logístico.
+:::
+
+## Região Geográfica - Comparações Par a Par
+
+```{python}
+#| label: fig-dunn-market
+#| fig-cap: "Comparações par a par entre regiões geográficas (Dunn + Benjamini-Hochberg (FDR))"
+
+heatmap_dunn_market = plot_heatmap_dunn(
+    dunn_market,
+    xaxis_title="Região B",
+    yaxis_title="Região A",
+)
+
+heatmap_dunn_market.show()
+```
+
+::: {.callout-note}
+Ao realizar o Teste de Dunn para as regiões geográficas, observamos uma estabilidade estatística total: todas as comparações regionais falharam em atingir o valor crítico de **Z=1,96**, podemos dizer que **não há diferença significativa** nos atrasos entre continentes. Isso confirma que os problemas de entrega detectados anteriormente não são causados por barreiras geográfica ou distâncias internacionais, mas sim por deficiências operacionais internas nos métodos de envio. Portanto, o foco estratégico deve permanecer na revisão dos processos dos modais.
+:::
+
+## Categoria de Produto
+```{python}
+#| label: fig-late-cat
+#| fig-cap: "Top 12 categorias de produto com maior taxa de atraso."
+
+df_cat_min = df_cat["late_pct"].min()
+df_cat_max = df_cat["late_pct"].max()
+
+fig = px.bar(
+    df_cat,
+    x="late_pct",
+    y="category_name",
+    orientation="h",
+    color="late_pct",
+    color_continuous_scale=["#aed6f1", "#1b4f72"],
+    text="late_pct",
+    labels={"late_pct": "Taxa de Atraso (%)", "category_name": "Categoria"},
+)
+fig.update_traces(texttemplate="%{text:.1f}%", textposition="outside")
+fig.update_layout(
+    height=420,
+    coloraxis_showscale=False,
+    plot_bgcolor="white",
+    paper_bgcolor="white",
+    font=dict(family="IBM Plex Sans", size=12),
+    margin=dict(t=20, b=40, l=160, r=60),
+)
+fig.update_xaxes(gridcolor="#f0f3f4")
+fig.show()
+```
+
+::: {.callout-note}
+A variação entre categorias (**`{python} df_cat_min`%** a **`{python} df_cat_max`%**) é relativamente pequena e provalvemente reflete diferenças no mix de modais de envio utilizado por cada categoria, e não problemas de processamento específicos por tipo de produto.
+:::
+
+# Evolução ao longo do tempo
+
+```{python}
+#| label: fig-monthly
+#| fig-cap: "Taxa de atraso mensal ao longo do período analisado. A banda laranja indica períodos acima da média global."
+
+monthly_pd = df_monthly.to_pandas()
+monthly_pd["month_str"] = monthly_pd["month"].dt.strftime("%b/%Y")
+
+fig = go.Figure()
+fig.add_hrect(
+    y0=late_pct,
+    y1=monthly_pd["late_pct"].max() * 1.05,
+    fillcolor="#fdebd0",
+    opacity=0.4,
+    line_width=0,
+    annotation_text="Acima da média",
+    annotation_position="top left",
+)
+fig.add_trace(
+    go.Scatter(
+        x=monthly_pd["month_str"],
+        y=monthly_pd["late_pct"],
+        mode="lines+markers",
+        line=dict(color="#1b4f72", width=2.5),
+        marker=dict(size=6, color="#2e86c1"),
+        fill="tozeroy",
+        fillcolor="rgba(46,134,193,0.08)",
+        name="Taxa mensal",
+    )
+)
+fig.add_hline(
+    y=late_pct,
+    line_dash="dot",
+    line_color="#e67e22",
+    annotation_text=f"Média global: {late_pct:.1f}%".replace(".", ","),
+    annotation_position="top right",
+)
+fig.update_layout(
+    height=400,
+    xaxis_title="Mês",
+    yaxis_title="Taxa de Atraso (%)",
+    plot_bgcolor="white",
+    paper_bgcolor="white",
+    font=dict(family="IBM Plex Sans", size=12),
+    margin=dict(t=30, b=60, l=50, r=20),
+    showlegend=False,
+)
+fig.update_xaxes(tickangle=-45, gridcolor="#f0f3f4")
+fig.update_yaxes(gridcolor="#f0f3f4")
+fig.show()
+```
+
+A taxa de atraso manteve-se **consistentemente próximo da média (`{python} late_pct`%)** ao longo de todo o período analisado, sem tendência clara de melhora. Isso indica que o problema tem origem estrutural, relacionado a processos e capacidade operacional, e não a eventos pontuais ou sazonais.
+
+---
+
+# Modelagem: O que Mais Influencia um Pedido Atrasar? {#sec-modelo}
+
+Para identificar os fatores de maior impacto de forma integrada, considerando todos ao mesmo tempo e capturando interações, utilizamos um modelo de **Classificação XGBoost** com hiperparâmetros otimizados automaticamente. O modelo foi treinado com dados históricos e avaliado em pedidos que nunca viu antes.
+
+::: {.callout-note}
+**O que é AUC?** É uma nota de 0 a 1 que mede o quanto o modelo consegue separar pedidos que vão atrasar dos que não vão. Um valor de 0,5 equivale a um chute aleatório; acima de 0,80 é considerado muito bom para problemas operacionais.
+:::
+
+## Desempenho do Modelo
+
+```{python}
+#| label: model-perf-cards
+#| results: asis
+
+auc = result.auc_cv
+auc_holdout = result.auc_holdout
+
+holdout_html = (
+    f'<div style="font-size:.9rem;color:#566573;margin-top:.4rem;">Holdout: {auc_holdout:.2f}</div>'.replace(".", ",")
+    if auc_holdout else ""
+)
+
+perf_html = f"""
+<div class="metrics-row">
+  <div class="metric-card">
+    <div class="metric-value">{fmt(auc, format="#,##0.00")}</div>
+    <div class="metric-label">AUC-ROC (CV)</div>
+    <div style="font-size:.9rem;color:#566573;margin-top:.4rem;">Média em 3 folds estratificados</div>
+    {holdout_html}
+  </div>
+  <div class="metric-card">
+    <div class="metric-value">{len(result.feature_cols)}</div>
+    <div class="metric-label">Features utilizadas</div>
+    <div style="font-size:.9rem;color:#566573;margin-top:.4rem;">Após seleção automática por importância</div>
+  </div>
+</div>
+"""
+display(HTML(perf_html))
+```
+
+## Fatores de Maior Influência
+
+O gráfico abaixo mostra **o que mais pesou nas decisões do modelo**. Cada ponto representa um pedido do conjunto de teste; quanto mais à direita (vermelho), mais aquela variável empurrou a previsão para *atraso*; quanto mais à esquerda (azul), mais ela reduziu o risco.
+
+```{python}
+#| label: fig-shap-beeswarm
+#| fig-cap: "Importância e direção de cada fator. Leitura: cada linha é uma variável; cada ponto, um pedido."
+#| out-width: 100%
+# fig-align: center
+
+display(shap_beeswarm)
+```
+
+::: {.callout-note}
+O modelo demonstra que os atrasos não são aleatórios. O **Modal de Envio** é o fator determinante, mas a **Distância Geográfica** e o **Volume do Período** atuam como gatilhos de risco: quanto maior a distância e o volume de pedidos, maior o empuxo para o atraso. Isso confirma que a operação perde eficiência sob pressão de volume e trajetos longos.
+:::
+
+## Ranking de Causas
+
+A tabela abaixo consolida, para cada feature, o impacto médio sobre a previsão de atraso e a direçao predominante.
+
+```{python}
+#| label: tbl-shap-drivers
+#| tbl-cap: SHAP médio - quanto essa variável move a previsão em log-odds
+#| results: asis
+
+rows_drivers = "".join(
+    f"""<tr>
+      <td>{i+1}</td>
+      <td><code>{d['feature']}</code></td>
+      <td>{d['label']}</td>
+      <td style="text-align:right">{fmt(d['mean_abs_shap'], format="#,##0.0000")}</td>
+      <td>{"🔴 " if d['direction'] == 'aumenta risco' else "🔵 "}{d['direction'].capitalize()}</td>
+    </tr>"""
+    for i, d in enumerate(result.top_delay_drivers)
+)
+
+tbl_drivers = f"""
+<table class="table">
+  <thead>
+    <tr>
+      <th>#</th>
+      <th>Feature</th>
+      <th>Descrição</th>
+      <th style="text-align:right">|SHAP| médio</th>
+      <th>Direção predominante</th>
+    </tr>
+  </thead>
+  <tbody>{rows_drivers}</tbody>
+</table>
+"""
+display(HTML(tbl_drivers))
+```
+
+::: {.callout-note}
+A hierarquia de importância confirma que a **Modalidade de Envio** é o driver determinante absoluto da previsibilidade, com um impacto SHAP quase quatro vezes superior ao segundo fator. Enquanto a **Distância Geográfica** atua curiosamente reduzindo o risco, sugerindo processos de planejamento mais conservadores ou robustos para rotas longas, o **Volume do Período** e o **Tipo de Pagamento** funcionam como gatilhos de atraso. Isso valida o diagnóstico de que a operação perde eficiência sob pressão de demanda, tornando o cumprimento do prazo prometido significativamente mais vulnerável nesses cenários.
+:::
+
+## Diagnóstico por Modal - Taxa de Atraso vs. Influência no Modelo
+
+Esta tabela cruza os dados observados (taxa real de atraso) com o que o modelo aprendeu (SHAP médio por categoria do `shipping_mode`), confirmando ou refinando o diagnóstico estatístico.
+
+```{python}
+#| label: tbl-shap-mode
+#| tbl-cap: SHAP positivo = modal empurra previsão para atraso; negativo = reduz risco
+#| results: asis
+
+if "shipping_mode" in result.delay_rate_by_feature:
+    df_shap_mode = result.delay_rate_by_feature["shipping_mode"]
+    rows_sm = "".join(
+        f"""<tr>
+            <td>{row['categoria']}</td>
+            <td style="text-align:right">{fmt(row['n_pedidos'], format="#,##0")}</td>
+            <td style="text-align:right">{fmt(row['late_rate'], format="#,##0.0")}%</td>
+            <td style="text-align:right;color:{'#c0392b' if row['mean_shap'] > 0 else '#1b4f72'}">
+            {'+' if row['mean_shap'] > 0 else ''}{fmt(row['mean_shap'], format="#,##0.0000")}
+            </td>
+        </tr>"""
+        for row in df_shap_mode.to_dicts()
+    )
+    tbl_sm = f"""
+    <table class="table" style="max-width:560px">
+        <thead>
+        <tr>
+            <th>Modal</th>
+            <th style="text-align:right">Pedidos (teste)</th>
+            <th style="text-align:right">Taxa de atraso</th>
+            <th style="text-align:right">SHAP médio</th>
+        </tr>
+        </thead>
+        <tbody>{rows_sm}</tbody>
+    </table>
+    """
+    display(HTML(tbl_sm))
+```
+
+::: {.callout-note}
+Existe uma convergência absoluta entre os dados reais e a inteligência do modelo, validando a precisão do diagnóstico. O **First Class** apresenta-se como uma "certeza estatística" de atraso, recebendo a maior penalidade do modelo, o que reforça a tese de um erro estrutural no prazo prometido e não uma falha aleatória. Em contrapartida, o **Standard Class**, embora detenha o maior volume de operações, é o modal que mais contribui para a previsibilidade de entregas dentro do prazo, sugerindo que a infraestrutura atual está melhor calibrada para o fluxo de alta escala do que para os modais de prioridade.
+:::
+
+## Perfis de Risco
+
+Para tornar o modelo concreto, mostramos abaixo três pedidos reais do conjunto de teste: um com **baixo**, um com **incerteza** e um com **alto** risco de atraso. O gráfico de cascata decompõe exatamente *quais fatores* empurraram a previsão para cada direção.
+
+```{python}
+#| label: fig-waterfall-high
+#| fig-cap: "Decomposição do risco de atraso para perfil do pedido de alto risco"
+
+display(shap_waterfall_high)
+```
+
+```{python}
+#| label: fig-waterfall-uncertainty
+#| fig-cap: "Decomposição do risco de atraso para perfil do pedido incerto"
+
+display(shap_waterfall_uncertainty)
+```
+
+```{python}
+#| label: fig-waterfall-low
+#| fig-cap: "Decomposição do risco de atraso para perfil do pedido de baixo risco"
+
+display(shap_waterfall_low)
+```
+
+# Recomendações e Plano de Ação {#sec-recomendacoes}
+
+Com base em todas as evidências levantadas, apresentamos as recomendações priorizadas por **impacto esperado nos atrasos** e **esforço de implementação**.
+
+## Priorização
+
+```{python}
+#| label: tbl-priority
+#| tbl-cap: Tabela de Priorização de Ações
+#| results: asis
+
+priority_data = [
+    (
+        "🔴",
+        "Corrigir prazo prometido do First Class (+1 dia)",
+        "Imediato",
+        "Alto",
+        "Muito Baixo",
+        "Ajuste de configuração de sistema. Elimina virtualmente 95% dos atrasos deste modal.",
+    ),
+    (
+        "🔴",
+        "Investigar e corrigir atrasos reais do Second Class",
+        "0–30 dias",
+        "Alto",
+        "Médio",
+        "Atrasos de 2–4 dias são operacionais. Mapear gargalos, renegociar SLA com transportadoras.",
+    ),
+    (
+        "🟠",
+        "Monitoramento contínuo por modal e prazo",
+        "30–60 dias",
+        "Médio",
+        "Médio",
+        "Dashboard operacional com alertas quando taxa de atraso por modal superar threshold.",
+    ),
+    (
+        "🟡",
+        "Refinamento do modelo preditivo (meta AUC ≥ 0,85)",
+        "30–90 dias",
+        "Alto",
+        "Alto",
+        "Incorporar features de prazo e capacidade operacional e treinar um novo modelo após as alterações.",
+    ),
+    (
+        "🟡",
+        "Implantação do modelo de alerta precoce",
+        "60–90 dias",
+        "Alto",
+        "Alto",
+        "Após refinamento do modelo, integrar ao ERP/OMS para sinalizar pedidos de risco antes do embarque.",
+    ),
+    (
+        "🟢",
+        "Revisão do mix de modais por região",
+        "90–180 dias",
+        "Médio",
+        "Alto",
+        "Avaliar se o Standard Class pode ser substituído por Same Day em volumes selecionados de alta margem.",
+    ),
+]
+
+rows = "".join(
+    f"<tr><td>{r[0]}</td><td><strong>{r[1]}</strong></td><td>{r[2]}</td><td>{r[3]}</td><td>{r[4]}</td><td style='font-size:.82rem;color:#566573'>{r[5]}</td></tr>"
+    for r in priority_data
+)
+
+tbl = f"""
+<table class="table">
+  <thead>
+    <tr>
+      <th>Prioridade</th>
+      <th>Ação</th>
+      <th>Prazo</th>
+      <th>Impacto</th>
+      <th>Esforço</th>
+      <th>Descrição</th>
+    </tr>
+  </thead>
+  <tbody>{rows}</tbody>
+</table>
+"""
+display(HTML(tbl))
+```
+
+## Plano de Ação Detalhado
+
+**1. Corrigir prazo prometido do First Class**
+
+O violin plot revela que **100% dos pedidos do First Class atrasam exatamente 1 dia**, sem dispersão, sem outliers. Isso é a assinatura de um erro de configuração, não de um problema logístico. A solução é aumentar o prazo prometido ao cliente em 1 dia. Custo: zero. Impacto imediato: eliminação de ≃27.000 pedidos "atrasados" por ano.
+
+**2. Investigar atrasos reais do Second Class**
+
+Ao contrário do **First Class**, o **Second Class** tem atrasos genuínos e variáveis. Isso indica capacidade operacional insuficiente ou SLA mal negociado com transportadoras. A investigação deve mapear as rotas com maior desvio e avaliar alternativas.
+
+**3. Alerta precoce**
+
+Com um modelo refinado, é viável integrar alertas automáticos ao sistema de gestão de pedidos: pedidos com probabilidade de atraso acima de um threshold configurável seriam sinalizados antes do embarque, permitindo intervenções como upgrade de modal ou comunicação proativa ao cliente.
+
+---
+
+**Próximos passos recomendados:**
+
+1. **Semana 1:** corrigir configuração de prazo do First Class no sistema de pedidos.
+2. **Mês 1:** iniciar auditoria operacional do Second Class com equioe de logística.
+3. **Mês 2-3:** refinamento do modelo preditivo com novas features de prazo e capacidade.
+4. **Mês 3-6:** implantação do alerta precoce integrado ao ERP/OMS.
+5. **6 meses:** reanálise com os dados pós-correção para medir impacto das ações.
+
+---
+
+# Apêndice Metodológico {.unnumbered #sec-apendice}
+
+## Sobre os Testes Estatísticos {.unnumbered}
+
+Os testes realizados neste relatório seguem a abordagem não-paramétrica, ideal para dados que não seguem uma distribuição normal devido à presença de outliers e assimetria.
+
+**Kruskal-Wallis:**
+Utilizado como teste global para verificar se existe diferença estatisticamente significativa entre as medianas de três ou mais grupos. Um resultado com p < 0,05 indica que pelo menos um grupo se comporta de forma distinta. Como lidamos com uma amostra robusta (n > 100.000), o p-valor tende a ser sempre significativo; por isso, focamos na magnitude do efeito.
+
+**Teste de Dunn (Post-hoc):**
+Aplicado apenas quando o Kruskal-Wallis detecta uma diferença global. Ele realiza comparações par a par para identificar exatamente onde residem as disparidades. Utilizamos a correção de **Benjamini-Hochberg (FDR)** para ajustar os *p-valores* e mitigar o risco de falsos positivos inerentes a múltiplas comparações.
+
+**Magnitude do Efeito (η² e V de Cramér):**
+
+- **Eta-quadrado (η²):** Mede a proporção da variância dos atrasos que é explicada pelo fator analisado. Valores acima de 0,14 indicam um impacto **Grande**, sendo o principal critério para priorização operacional neste relatório.
+
+- **V de Cramér:** Utilizado no teste de Qui-Quadrado para medir a força da associação entre variáveis categóricas, variando de 0 (sem associação) a 1 (associação perfeita).
+
+## Sobre os Modelos Preditivos {.unnumbered}
+
+**Modelo de Classificação XGBoost:**
+Utilizamos o algoritmo de *Grandient Boosting*, configurado para tratar variáveis categóricas nativamente via `DMatrix`. O treinamento seguiu um pipeline rigoroso para evitar o vazamento de dados (leakage), utilizando técnicas de *Target Encoding* com suavização Bayesiana em colunas de alta cardinalidade.
+
+**Otimização com Optuna:**
+A busca pelos melhores hiperparâmetros (como profundidade da árvore e taxa de aprendizado) foi realizada através de **Busca Bayesiana**. O desempenho foi validado via Validação Cruzada (*Cross-Validation*) em folds estratificados para garantir que o modelo seja generalista e não apenas decore os dados históricos.
+
+**Métrica AUC-ROC:**
+O modelo foi avaliado pela Área Sob a Curva (AUC), que mede a capacidade de algoritmo em distinguir um pedido que irá atrasar de um pedido pontual. O valor obtido indica uma excelente performance para decisões de planejamento logístico.
+
+**Interpretabilidade com SHAP:**
+Para tornar o modelo de "caixa-preta" transparente para os stakeholders, utilizamos valores **SHAP (SHapley Additive exPlanations)**, baseados na teoria dos jogos:
+
+- **SHAP Beeswarm:** Visualiza a distribuição global de influência. Cada ponto é um pedido; a cor indica se o valor da variável era alto (vermelho) ou baixo (azul), e a posição no eixo X mostra se isso aumentou ou diminui o risco de atraso.
+
+- **SHAP Waterfall:** Utilizado para explicar previsões individuais (Perfis de Risco). Ele decompõe a probabilidade final do pedido, mostrando quais fatores "somaram" ou "subtraíram" risco para aquele cliente específico.
+
+## Hiperparâmetros do modelo atual {.unnumbered}
+
+```{python}
+#| label: tbl-best-params
+#| tbl-cap: Hiperparâmetros selecionados pelo Optuna para o modelo final
+#| results: asis
+
+bp = result.best_params
+rows_bp = "".join(
+    f"<tr><td><code>{k}</code></td><td>{v}</td></tr>" for k, v in bp.items()
+)
+tbl_bp = f"""
+<table class="table" style="max-width:420px">
+  <thead><tr><th>Parâmetro</th><th>Valor</th></tr></thead>
+  <tbody>{rows_bp}</tbody>
+</table>
+"""
+display(HTML(tbl_bp))
+```

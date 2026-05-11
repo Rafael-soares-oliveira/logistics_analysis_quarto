@@ -1,0 +1,247 @@
+/*-- scss:defaults --*/
+
+/*
+ * custom.scss — Tema profissional para relatório DataCo Supply Chain
+ * Importado pelo report.qmd via theme: [cosmo, custom.scss]
+ */
+
+/* ── Tipografia ──────────────────────────────────────────────────────────── */
+@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&display=swap");
+
+$font-family-sans-serif: "IBM Plex Sans", system-ui, sans-serif;
+$font-family-monospace: "IBM Plex Mono", monospace;
+$font-size-root: 15px;
+$line-height-base: 1.75;
+
+/* ── Paleta ──────────────────────────────────────────────────────────────── */
+$primary: #1b4f72;
+$secondary: #2e86c1;
+$body-bg: #f8fafc;
+$body-color: #1c2833;
+$link-color: #2e86c1;
+
+/*-- scss:rules --*/
+
+/* ── Cabeçalhos ──────────────────────────────────────────────────────────── */
+h1,
+h2,
+h3,
+h4 {
+    font-weight: 600;
+    color: $primary;
+    letter-spacing: -0.02em;
+}
+
+header.quarto-title-block .title {
+    font-family: "Libre Baskerville", Georgia, serif;
+    font-size: 2.1rem;
+    font-weight: 700;
+    color: $primary;
+    border-bottom: 3px solid $secondary;
+    padding-bottom: 0.5rem;
+    margin-bottom: 0.25rem;
+}
+
+.subtitle {
+    font-size: 1.05rem;
+    color: #566573;
+    font-style: italic;
+    margin-bottom: 1.5rem;
+}
+
+/* ── TOC ─────────────────────────────────────────────────────────────────── */
+#TOC {
+    font-size: 0.85rem;
+    border-left: 3px solid $secondary;
+    padding-left: 0.75rem;
+
+    a {
+        color: #566573;
+        &:hover {
+            color: $secondary;
+        }
+    }
+
+    .active {
+        color: $secondary !important;
+        font-weight: 600;
+    }
+}
+
+/* ── Code blocks ─────────────────────────────────────────────────────────── */
+.cell-code,
+pre.sourceCode {
+    border-left: 4px solid $secondary;
+    border-radius: 6px;
+    background: #f4f6f7 !important;
+    font-size: 0.82rem;
+    padding: 1rem;
+}
+
+code:not(pre code) {
+    font-size: 0.88em;
+    color: $secondary;
+    background: #eaf2fb;
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+}
+
+/* ── Callouts ────────────────────────────────────────────────────────────── */
+.callout.callout-style-default {
+    border-radius: 8px;
+    font-size: 0.92rem;
+
+    &.callout-warning {
+        border-left-color: #e67e22 !important;
+    }
+    &.callout-note {
+        border-left-color: $secondary !important;
+    }
+    &.callout-important {
+        border-left-color: #c0392b !important;
+    }
+}
+
+/* ── Tabelas ─────────────────────────────────────────────────────────────── */
+.table {
+    font-size: 0.88rem;
+    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.08);
+    border-radius: 8px;
+    overflow: hidden;
+
+    thead th {
+        background-color: $primary !important;
+        color: white !important;
+        padding: 0.6rem 0.9rem;
+    }
+
+    tbody tr:nth-child(even) {
+        background-color: #ebf5fb;
+    }
+}
+
+/* ── Metric cards ────────────────────────────────────────────────────────── */
+.metrics-row {
+    display: flex;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin: 1.5rem 0;
+}
+
+.metric-card {
+    background: white;
+    border: 1px solid #d5d8dc;
+    border-top: 4px solid $secondary;
+    border-radius: 8px;
+    padding: 1rem 1.4rem;
+    min-width: 140px;
+    flex: 1;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    text-align: center;
+}
+
+.metric-value {
+    font-size: 1.7rem;
+    font-weight: 600;
+    color: $primary;
+    line-height: 1.2;
+}
+
+.metric-label {
+    font-size: 0.78rem;
+    color: #7f8c8d;
+    margin-top: 0.25rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+/* ── Figuras ─────────────────────────────────────────────────────────────── */
+figcaption {
+    font-size: 0.82rem;
+    color: #7f8c8d;
+    text-align: center;
+    font-style: italic;
+    margin-top: 0.5rem;
+}
+
+img {
+    border-radius: 8px;
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 1rem auto;
+}
+
+/* ── Seções numeradas ────────────────────────────────────────────────────── */
+.header-section-number {
+    color: $secondary;
+    margin-right: 0.4rem;
+    font-weight: 300;
+}
+
+/* ── Separadores ─────────────────────────────────────────────────────────── */
+hr {
+    border: none;
+    border-top: 2px solid #d5d8dc;
+    margin: 2.5rem 0;
+}
+
+/* ── Scrollbar ───────────────────────────────────────────────────────────── */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+::-webkit-scrollbar-track {
+    background: #f0f3f4;
+}
+::-webkit-scrollbar-thumb {
+    background: #aeb6bf;
+    border-radius: 3px;
+}
+
+/* ── Estilização Personalizada itables/DataTables ────────────────────────── */
+.dataTables_wrapper {
+    font-family: $font-family-sans-serif;
+    padding: 1.5rem 0;
+
+    /* Estilo do cabeçalho */
+    table.dataTable thead th {
+        background-color: $primary !important;
+        color: white !important;
+        font-weight: 500;
+        text-transform: uppercase;
+        font-size: 0.75rem;
+        letter-spacing: 0.05em;
+        border-bottom: none;
+        padding: 12px 10px;
+    }
+
+    /* Linhas e Hover */
+    table.dataTable tbody tr {
+        background-color: white;
+        border-bottom: 1px solid #edf2f7;
+
+        &:hover {
+            background-color: rgba($secondary, 0.05) !important;
+        }
+    }
+
+    /* Paginação e Busca */
+    .dataTables_filter input {
+        border: 1px solid #d5d8dc;
+        border-radius: 6px;
+        padding: 4px 10px;
+        margin-left: 10px;
+        outline: none;
+        &:focus {
+            border-color: $secondary;
+        }
+    }
+
+    .dataTables_paginate .paginate_button.current {
+        background: $secondary !important;
+        color: white !important;
+        border: none;
+        border-radius: 4px;
+    }
+}

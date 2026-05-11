@@ -1,0 +1,19 @@
+project:
+  type: website
+  output-dir: ../docs
+  render:
+    - report.qmd
+
+website:
+  title: "DataCo Smart Supply Chain"
+  navbar:
+    logo: ../readme/icons8-caminhão.gif
+    left:
+      - text: "Relatório"
+        href: report.qmd
+
+format:
+  html:
+    theme: [cosmo, custom.scss]
+    mainfont: "IBM Plex Sans"
+    monofont: "IBM Plex Mono"
